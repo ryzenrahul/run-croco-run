@@ -42,7 +42,7 @@
 <div id="frame">
   <canvas id="game" width="1280" height="720" aria-label="Crocodile endless runner game"></canvas>
   <div id="hud"><span id="top">GLOBAL TOP: loading...</span><span id="best">YOUR MAX SCORE: 00000</span><span id="score">SCORE: 00000</span></div>
-  <aside id="board" class="collapsed"><div id="boardHeader"><h2>🏆 WORLD TOP 10</h2><button id="boardToggle" type="button" aria-expanded="false">SHOW</button></div><ol id="boardList"><li>Connect database to load scores</li></ol><div id="boardStatus">Global leaderboard not connected</div></aside>
+  <aside id="board" class="collapsed"><div id="boardHeader"><h2>🏆 Worlds top 3</h2><button id="boardToggle" type="button" aria-expanded="false">SHOW</button></div><ol id="boardList"><li>Connect database to load scores</li></ol><div id="boardStatus">Global leaderboard not connected</div></aside>
   <div id="message">
     <h1>RUN, CROCO, RUN!</h1>
     <p>Jump over the obstacles. How long can you survive?</p>
@@ -94,7 +94,7 @@
       const ranked=[...bestByPlayer.values()].sort((a,b)=>Number(b.score)-Number(a.score)).slice(0,10);
       boardList.innerHTML='';
       if(!ranked.length){boardList.innerHTML='<li>No scores yet</li>';topEl.textContent='GLOBAL TOP: 00000';isGlobalTopPlayer=false;}
-      else{ranked.forEach((row,index)=>{const li=document.createElement('li');const player=String(row.player_name||'Player').slice(0,18);li.textContent=(index===0?'👑 ':'')+player+' — '+fmt(row.score);if(index===0){li.title='👑 Global #1 player';li.style.fontWeight='900';}boardList.appendChild(li);});topEl.textContent='GLOBAL TOP: '+fmt(ranked[0].score);const myName=(localStorage.getItem('crocoPlayerName')||'').trim().toLocaleLowerCase();isGlobalTopPlayer=!!myName&&String(ranked[0].player_name||'').trim().toLocaleLowerCase()===myName;}
+      else{ranked.forEach(row=>{const li=document.createElement('li');li.textContent=String(row.player_name||'Player').slice(0,18)+' — '+fmt(row.score);boardList.appendChild(li);});topEl.textContent='GLOBAL TOP: '+fmt(ranked[0].score);const myName=(localStorage.getItem('crocoPlayerName')||'').trim().toLocaleLowerCase();isGlobalTopPlayer=!!myName&&String(ranked[0].player_name||'').trim().toLocaleLowerCase()===myName;}
       boardStatus.textContent='Live worldwide scores · best score per player';
     }catch(e){boardStatus.textContent='Could not load scores. Check setup.';}
   }
