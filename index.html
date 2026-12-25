@@ -19,10 +19,16 @@
   #start { pointer-events:auto; border:2px solid #111; background:#111; color:#fff; padding:.8em 1.8em; margin-top:1.5%; border-radius:3px; font-size:clamp(12px,1.35vw,19px); font-weight:800; cursor:pointer; }
   #jump { position:absolute; right:3%; bottom:6%; width:clamp(76px,11vw,140px); height:clamp(54px,8vw,90px); border:2px solid #111; background:#fff; color:#111; font-size:clamp(13px,1.4vw,19px); font-weight:900; letter-spacing:.08em; border-radius:4px; touch-action:none; }
   #jump:active { background:#111; color:#fff; }
-  #board { position:absolute; right:3%; top:4%; width:min(27%,270px); color:#111; background:rgba(255,255,255,.94); border:2px solid #111; padding:10px 12px; font-size:clamp(9px,1vw,14px); pointer-events:auto; }
-  #board h2 { margin:0 0 7px; font-size:clamp(11px,1.2vw,17px); letter-spacing:.06em; }
-  #board ol { margin:0; padding-left:23px; line-height:1.55; font-weight:700; }
-  #boardStatus { margin-top:6px; color:#666; font-size:.85em; font-weight:600; }
+  #board { position:absolute; right:3%; top:4%; width:min(27%,270px); max-height:32%; color:#111; background:rgba(255,255,255,.96); border:2px solid #111; padding:7px 9px; font-size:clamp(9px,1vw,14px); pointer-events:auto; overflow:hidden; z-index:5; }
+  #boardHeader { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  #board h2 { margin:0; font-size:clamp(10px,1.1vw,15px); letter-spacing:.04em; }
+  #boardToggle { border:1px solid #111; background:#fff; color:#111; padding:4px 7px; font-size:clamp(9px,.9vw,12px); font-weight:900; cursor:pointer; white-space:nowrap; }
+  #board ol { margin:5px 0 0; padding-left:20px; max-height:calc(32vh - 58px); overflow-y:auto; overscroll-behavior:contain; line-height:1.35; font-weight:700; }
+  #board li { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding-right:3px; }
+  #boardStatus { margin-top:4px; color:#666; font-size:.78em; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #board.collapsed { width:auto; max-height:none; padding:5px 7px; }
+  #board.collapsed ol, #board.collapsed #boardStatus { display:none; }
+  @media (max-width:600px) { #board { width:min(42%,220px); top:2%; right:2%; max-height:30%; } #board ol { max-height:calc(30vh - 54px); } }
   #submitScore { display:none; pointer-events:auto; border:2px solid #111; background:#fff; color:#111; padding:.65em 1em; margin-top:1%; border-radius:3px; font-size:clamp(11px,1.1vw,15px); font-weight:800; cursor:pointer; }
   #submitScore:disabled { opacity:.5; }
   #adContinue { display:none; pointer-events:auto; border:2px solid #111; background:#111; color:#fff; padding:.8em 1.5em; margin-top:1.2%; border-radius:4px; font-size:clamp(12px,1.25vw,18px); font-weight:900; cursor:pointer; }
@@ -36,7 +42,7 @@
 <div id="frame">
   <canvas id="game" width="1280" height="720" aria-label="Crocodile endless runner game"></canvas>
   <div id="hud"><span id="top">GLOBAL TOP: loading...</span><span id="best">YOUR MAX SCORE: 00000</span><span id="score">SCORE: 00000</span></div>
-  <aside id="board"><h2>WORLD TOP 10</h2><ol id="boardList"><li>Connect database to load scores</li></ol><div id="boardStatus">Global leaderboard not connected</div></aside>
+  <aside id="board" class="collapsed"><div id="boardHeader"><h2>🏆 WORLD TOP 10</h2><button id="boardToggle" type="button" aria-expanded="false">SHOW</button></div><ol id="boardList"><li>Connect database to load scores</li></ol><div id="boardStatus">Global leaderboard not connected</div></aside>
   <div id="message">
     <h1>RUN, CROCO, RUN!</h1>
     <p>Jump over the obstacles. How long can you survive?</p>
@@ -59,12 +65,14 @@
   const message = document.getElementById('message');
   const scoreEl = document.getElementById('score'), bestEl = document.getElementById('best'), topEl = document.getElementById('top');
   const boardList=document.getElementById('boardList'), boardStatus=document.getElementById('boardStatus');
+  const board=document.getElementById('board'), boardToggle=document.getElementById('boardToggle');
+  boardToggle.addEventListener('click',()=>{const collapsed=board.classList.toggle('collapsed');boardToggle.textContent=collapsed?'SHOW':'HIDE';boardToggle.setAttribute('aria-expanded',String(!collapsed));});
   // Add your Supabase Project URL and anon/public key here after creating the database.
   const SUPABASE_URL='https://swkcoikmhoszussrrybk.supabase.co';
   const SUPABASE_ANON_KEY='sb_publishable_MudeHoA6qbSUFm3x6QK5kg_1rcAq6Qc';
   let lastRunScore=0;
-  // The global champion is the player currently ranked #1 on the live leaderboard.
-  let globalChampionName='';
+  // The crown belongs only to the browser/player whose saved name currently holds global #1.
+  let isGlobalTopPlayer=false;
   const W=1280,H=720, ground=535;
   let state='ready', last=0, elapsed=0, score=0, speed=420, spawnIn=5, obstacles=[], dust=[], fartPuffs=[], world=0;
   let powerDrops=[], bullets=[], shieldCharges=0, gunTime=0, giantTime=0, reviveInvulnerable=0, shieldSpawn=12, gunSpawn=20, giantSpawn=30, fireTimer=0, monsterStepTimer=0;
@@ -85,26 +93,9 @@
       rows.forEach(row=>{const name=String(row.player_name||'Player').trim();const key=name.toLocaleLowerCase();const score=Number(row.score)||0;const old=bestByPlayer.get(key);if(!old||score>Number(old.score))bestByPlayer.set(key,{player_name:name,score});});
       const ranked=[...bestByPlayer.values()].sort((a,b)=>Number(b.score)-Number(a.score)).slice(0,10);
       boardList.innerHTML='';
-      if(!ranked.length){
-        globalChampionName='';
-        boardList.innerHTML='<li>No scores yet</li>';
-        topEl.textContent='GLOBAL TOP: 00000';
-      } else {
-        globalChampionName=String(ranked[0].player_name||'Player').trim();
-        ranked.forEach((row,index)=>{
-          const li=document.createElement('li');
-          li.textContent=(index===0?'👑 ':'')+String(row.player_name||'Player').slice(0,18)+' — '+fmt(row.score);
-          boardList.appendChild(li);
-        });
-        topEl.textContent='GLOBAL TOP: '+fmt(ranked[0].score);
-      }
-      const myName=(localStorage.getItem('crocoPlayerName')||'').trim();
-      boardStatus.textContent=globalChampionName
-        ? (myName && myName.toLowerCase()===globalChampionName.toLowerCase()
-            ? '👑 YOU ARE THE GLOBAL CHAMPION!'
-            : '👑 Current champion: '+globalChampionName)
-        : 'Live worldwide scores · waiting for first score';
-      if(state!=='playing') draw();
+      if(!ranked.length){boardList.innerHTML='<li>No scores yet</li>';topEl.textContent='GLOBAL TOP: 00000';isGlobalTopPlayer=false;}
+      else{ranked.forEach((row,index)=>{const li=document.createElement('li');const player=String(row.player_name||'Player').slice(0,18);li.textContent=(index===0?'👑 ':'')+player+' — '+fmt(row.score);if(index===0){li.title='👑 Global #1 player';li.style.fontWeight='900';}boardList.appendChild(li);});topEl.textContent='GLOBAL TOP: '+fmt(ranked[0].score);const myName=(localStorage.getItem('crocoPlayerName')||'').trim().toLocaleLowerCase();isGlobalTopPlayer=!!myName&&String(ranked[0].player_name||'').trim().toLocaleLowerCase()===myName;}
+      boardStatus.textContent='Live worldwide scores · best score per player';
     }catch(e){boardStatus.textContent='Could not load scores. Check setup.';}
   }
   async function submitGlobalScore(){
@@ -265,40 +256,6 @@
   window.addEventListener('keydown',e=>{if(['Space','ArrowUp','KeyW'].includes(e.code)){e.preventDefault(); if(!e.repeat) jump();} if(e.code==='Enter'&&state!=='playing') start();});
   function rect(x,y,w,h,fill='#111'){ctx.fillStyle=fill;ctx.fillRect(x,y,w,h);}
   function drawCloud(x,y,s=1){ctx.strokeStyle='#d7d7d7';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(x,y+25*s);ctx.quadraticCurveTo(x+8*s,y+5*s,x+28*s,y+13*s);ctx.quadraticCurveTo(x+40*s,y-12*s,x+58*s,y+10*s);ctx.quadraticCurveTo(x+85*s,y+5*s,x+91*s,y+25*s);ctx.stroke();}
-  function isLocalPlayerChampion(){
-    const myName=(localStorage.getItem('crocoPlayerName')||'').trim();
-    return !!(myName && globalChampionName && myName.toLowerCase()===globalChampionName.toLowerCase());
-  }
-  function drawChampionCrown(){
-    // Gold crown floats just above the crocodile's head; only the current #1 player sees it.
-    ctx.save();
-    ctx.translate(10,-205);
-    ctx.rotate(-.035);
-    ctx.lineJoin='round';
-    ctx.lineWidth=3;
-    ctx.strokeStyle='#111';
-    ctx.fillStyle='#f2c230';
-    ctx.beginPath();
-    ctx.moveTo(-29,8);
-    ctx.lineTo(-34,-13);
-    ctx.lineTo(-17,-3);
-    ctx.lineTo(-8,-23);
-    ctx.lineTo(2,-4);
-    ctx.lineTo(19,-18);
-    ctx.lineTo(25,8);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle='#fff';
-    ctx.beginPath();
-    ctx.arc(-8,-5,3,0,Math.PI*2);
-    ctx.arc(11,-5,3,0,Math.PI*2);
-    ctx.fill();
-    ctx.fillStyle='#d49b12';
-    ctx.fillRect(-29,8,54,7);
-    ctx.strokeRect(-29,8,54,7);
-    ctx.restore();
-  }
   function drawCroc(){
     const x=croc.x,y=croc.y, run=Math.sin(croc.leg)*16, bounce=Math.abs(Math.sin(croc.leg*2))*2;
     ctx.save(); ctx.translate(x,y-bounce);
@@ -359,7 +316,19 @@
     // Nostril pair and cheek dimple finish the friendly expression.
     ctx.fillStyle=ink;ctx.beginPath();ctx.ellipse(96,-134,3,4,-.2,0,Math.PI*2);ctx.ellipse(106,-132,2.5,3.5,-.2,0,Math.PI*2);ctx.fill();
     ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(-26,-116);ctx.quadraticCurveTo(-34,-111,-35,-104);ctx.stroke();
-    if(isLocalPlayerChampion()) drawChampionCrown();
+    // Gold champion crown: shown only while this player is #1 on the live global board.
+    if(isGlobalTopPlayer){
+      ctx.save();
+      ctx.translate(5,-207);
+      ctx.lineJoin='round';ctx.lineCap='round';
+      ctx.fillStyle='#f5c542';ctx.strokeStyle='#111';ctx.lineWidth=4;
+      ctx.beginPath();
+      ctx.moveTo(-27,0);ctx.lineTo(-32,-25);ctx.lineTo(-15,-13);
+      ctx.lineTo(-5,-34);ctx.lineTo(6,-13);ctx.lineTo(23,-26);
+      ctx.lineTo(18,0);ctx.closePath();ctx.fill();ctx.stroke();
+      ctx.fillStyle='#fff2a8';ctx.beginPath();ctx.ellipse(0,-5,4,2,0,0,Math.PI*2);ctx.fill();
+      ctx.restore();
+    }
     ctx.restore();
   }
 
