@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>RUN, CROCO, RUN! — Perfect Croco</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; width:100%; height:100%; overflow:hidden; background:#fff; font-family:Arial,Helvetica,sans-serif; }
+  body { display:grid; place-items:center; }
+  #frame { width:min(100vw,177.7778vh); height:min(100vh,56.25vw); position:relative; background:#fff; overflow:hidden; }
+  canvas { width:100%; height:100%; display:block; background:#fff; touch-action:none; }
+  #hud { position:absolute; left:3%; top:4%; color:#111; font-weight:800; font-size:clamp(10px,1.45vw,20px); line-height:1.55; letter-spacing:.02em; pointer-events:none; }
+  #hud span { display:block; }
+  #message { position:absolute; inset:0; display:flex; flex-direction:column; justify-content:center; align-items:center; text-align:center; color:#111; pointer-events:none; padding:4%; }
+  #message h1 { margin:0 0 1%; font-size:clamp(24px,4.5vw,62px); letter-spacing:.08em; }
+  #message p { margin:.5% 0; font-size:clamp(12px,1.5vw,21px); font-weight:700; }
+  #start { pointer-events:auto; border:2px solid #111; background:#111; color:#fff; padding:.8em 1.8em; margin-top:1.5%; border-radius:3px; font-size:clamp(12px,1.35vw,19px); font-weight:800; cursor:pointer; }
+  #jump { position:absolute; right:3%; bottom:6%; width:clamp(76px,11vw,140px); height:clamp(54px,8vw,90px); border:2px solid #111; background:#fff; color:#111; font-size:clamp(13px,1.4vw,19px); font-weight:900; letter-spacing:.08em; border-radius:4px; touch-action:none; }
+  #jump:active { background:#111; color:#fff; }
+  #board { position:absolute; right:3%; top:4%; width:min(27%,270px); color:#111; background:rgba(255,255,255,.94); border:2px solid #111; padding:10px 12px; font-size:clamp(9px,1vw,14px); pointer-events:auto; }
+  #board h2 { margin:0 0 7px; font-size:clamp(11px,1.2vw,17px); letter-spacing:.06em; }
+  #board ol { margin:0; padding-left:23px; line-height:1.55; font-weight:700; }
+  #boardStatus { margin-top:6px; color:#666; font-size:.85em; font-weight:600; }
+  #submitScore { display:none; pointer-events:auto; border:2px solid #111; background:#fff; color:#111; padding:.65em 1em; margin-top:1%; border-radius:3px; font-size:clamp(11px,1.1vw,15px); font-weight:800; cursor:pointer; }
+  #submitScore:disabled { opacity:.5; }
+  #adContinue { display:none; pointer-events:auto; border:2px solid #111; background:#111; color:#fff; padding:.8em 1.5em; margin-top:1.2%; border-radius:4px; font-size:clamp(12px,1.25vw,18px); font-weight:900; cursor:pointer; }
+  #tryAgain { display:none; pointer-events:auto; border:2px solid #111; background:#fff; color:#111; padding:.7em 1.5em; margin-top:.7%; border-radius:4px; font-size:clamp(12px,1.15vw,17px); font-weight:900; cursor:pointer; }
+  #adStatus { display:none; max-width:80%; margin-top:.7%; font-size:clamp(10px,1vw,14px); font-weight:700; color:#555; }
+  #hint { position:absolute; right:3%; bottom:7%; color:#777; font-size:clamp(9px,1vw,14px); font-weight:700; text-align:right; pointer-events:none; }
+  @media (max-aspect-ratio: 4/3) { #hint { display:none; } }
+</style>
+</head>
+<body>
+<div id="frame">
+  <canvas id="game" width="1280" height="720" aria-label="Crocodile endless runner game"></canvas>
+  <div id="hud"><span id="top">GLOBAL TOP: loading...</span><span id="best">YOUR MAX SCORE: 00000</span><span id="score">SCORE: 00000</span></div>
+  <aside id="board"><h2>WORLD TOP 10</h2><ol id="boardList"><li>Connect database to load scores</li></ol><div id="boardStatus">Global leaderboard not connected</div></aside>
+  <div id="message">
+    <h1>RUN, CROCO, RUN!</h1>
+    <p>Jump over the obstacles. How long can you survive?</p>
+    <p>Press SPACE / ↑ or tap the JUMP button.</p>
+    <button id="start">START GAME</button>
+    <button id="adContinue">▶ WATCH AD TO CONTINUE</button>
+    <button id="tryAgain">TRY AGAIN</button>
+    <p id="adStatus" role="status"></p>
+    <button id="submitScore">SUBMIT SCORE TO GLOBAL BOARD</button>
+  </div>
+  <button id="jump">JUMP</button>
+  <div id="hint">BLACK &amp; WHITE ENDLESS RUNNER</div>
+</div>
+<script>
+(() => {
+  const canvas = document.getElementById('game'), ctx = canvas.getContext('2d');
+  const startBtn = document.getElementById('start'), jumpBtn = document.getElementById('jump'), submitBtn=document.getElementById('submitScore');
+  const adBtn=document.getElementById('adContinue'), retryBtn=document.getElementById('tryAgain'), adStatus=document.getElementById('adStatus');
+  let reviveUsed=false, adBusy=false;
+  const message = document.getElementById('message');
+  const scoreEl = document.getElementById('score'), bestEl = document.getElementById('best'), topEl = document.getElementById('top');
+  const boardList=document.getElementById('boardList'), boardStatus=document.getElementById('boardStatus');
+  // Add your Supabase Project URL and anon/public key here after creating the database.
+  const SUPABASE_URL='https://swkcoikmhoszussrrybk.supabase.co';
+  const SUPABASE_ANON_KEY='sb_publishable_MudeHoA6qbSUFm3x6QK5kg_1rcAq6Qc';
+  let lastRunScore=0;
+  // The global champion is the player currently ranked #1 on the live leaderboard.
+  let globalChampionName='';
+  const W=1280,H=720, ground=535;
+  let state='ready', last=0, elapsed=0, score=0, speed=420, spawnIn=5, obstacles=[], dust=[], fartPuffs=[], world=0;
+  let powerDrops=[], bullets=[], shieldCharges=0, gunTime=0, giantTime=0, reviveInvulnerable=0, shieldSpawn=12, gunSpawn=20, giantSpawn=30, fireTimer=0, monsterStepTimer=0;
+  let best=Number(localStorage.getItem('crocoBest')||0);
+  // Until an online leaderboard is connected, this is the best score on this browser/device.
+  let topScore=Number(localStorage.getItem('crocoTop')||best);
+  bestEl.textContent='YOUR MAX SCORE: '+fmt(best); topEl.textContent='GLOBAL TOP: '+fmt(topScore);
+  const dbReady=()=>SUPABASE_URL.startsWith('https://') && !SUPABASE_URL.includes('YOUR_') && !SUPABASE_ANON_KEY.includes('YOUR_');
+  const dbHeaders=()=>({apikey:SUPABASE_ANON_KEY,Authorization:'Bearer '+SUPABASE_ANON_KEY});
+  async function loadLeaderboard(){
+    if(!dbReady()){boardStatus.textContent='Setup needed: connect a Supabase project';return;}
+    try{
+      const r=await fetch(SUPABASE_URL+'/rest/v1/scores?select=player_name,score&order=score.desc&limit=1000',{headers:dbHeaders()});
+      if(!r.ok)throw new Error('HTTP '+r.status);
+      const rows=await r.json();
+      // Show only each player's best score (case-insensitive), even if old duplicate rows exist.
+      const bestByPlayer=new Map();
+      rows.forEach(row=>{const name=String(row.player_name||'Player').trim();const key=name.toLocaleLowerCase();const score=Number(row.score)||0;const old=bestByPlayer.get(key);if(!old||score>Number(old.score))bestByPlayer.set(key,{player_name:name,score});});
+      const ranked=[...bestByPlayer.values()].sort((a,b)=>Number(b.score)-Number(a.score)).slice(0,10);
+      boardList.innerHTML='';
+      if(!ranked.length){
+        globalChampionName='';
+        boardList.innerHTML='<li>No scores yet</li>';
+        topEl.textContent='GLOBAL TOP: 00000';
+      } else {
+        globalChampionName=String(ranked[0].player_name||'Player').trim();
+        ranked.forEach((row,index)=>{
+          const li=document.createElement('li');
+          li.textContent=(index===0?'👑 ':'')+String(row.player_name||'Player').slice(0,18)+' — '+fmt(row.score);
+          boardList.appendChild(li);
+        });
+        topEl.textContent='GLOBAL TOP: '+fmt(ranked[0].score);
+      }
+      const myName=(localStorage.getItem('crocoPlayerName')||'').trim();
+      boardStatus.textContent=globalChampionName
+        ? (myName && myName.toLowerCase()===globalChampionName.toLowerCase()
+            ? '👑 YOU ARE THE GLOBAL CHAMPION!'
+            : '👑 Current champion: '+globalChampionName)
+        : 'Live worldwide scores · waiting for first score';
+      if(state!=='playing') draw();
+    }catch(e){boardStatus.textContent='Could not load scores. Check setup.';}
+  }
+  async function submitGlobalScore(){
+    if(!dbReady()){boardStatus.textContent='Database not connected yet';return;}
+    let name=localStorage.getItem('crocoPlayerName')||'';if(!name){name=prompt('Choose a player name (max 18 characters):','CrocoPlayer')||'';}name=name.trim().replace(/[<>]/g,'').slice(0,18);if(!name){boardStatus.textContent='Score not submitted: player name required';return;}localStorage.setItem('crocoPlayerName',name);
+    submitBtn.disabled=true;submitBtn.textContent='SUBMITTING...';
+    try{
+      const findUrl=SUPABASE_URL+'/rest/v1/scores?select=id,score&player_name=ilike.'+encodeURIComponent(name)+'&limit=1';
+      const find=await fetch(findUrl,{headers:dbHeaders()});if(!find.ok)throw new Error('lookup HTTP '+find.status);
+      const existing=await find.json();
+      if(existing.length){
+        if(Number(lastRunScore)>Number(existing[0].score)){
+          const update=await fetch(SUPABASE_URL+'/rest/v1/scores?id=eq.'+encodeURIComponent(existing[0].id),{method:'PATCH',headers:{...dbHeaders(),'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify({score:lastRunScore})});
+          if(!update.ok)throw new Error('update HTTP '+update.status);
+          boardStatus.textContent='New personal best saved!';
+        }else{boardStatus.textContent='Your best score is already saved!';}
+      }else{
+        const add=await fetch(SUPABASE_URL+'/rest/v1/scores',{method:'POST',headers:{...dbHeaders(),'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify({player_name:name,score:lastRunScore})});
+        if(!add.ok)throw new Error('insert HTTP '+add.status);
+        boardStatus.textContent='Your first score saved!';
+      }
+      await loadLeaderboard();
+    }catch(e){boardStatus.textContent='Submit failed. Check database setup.';}finally{submitBtn.disabled=false;submitBtn.textContent='SUBMIT SCORE TO GLOBAL BOARD';}
+  }
+  submitBtn.addEventListener('click',submitGlobalScore);loadLeaderboard();setInterval(loadLeaderboard,30000);
+  const croc={x:170,y:ground,w:112,h:105,vy:0,onGround:true,leg:0};
+  function fmt(n){return String(Math.floor(n)).padStart(5,'0');}
+  function start(){ stopRunSound(); submitBtn.style.display='none'; adBtn.style.display='none'; retryBtn.style.display='none'; adStatus.style.display='none'; reviveUsed=false; state='playing'; elapsed=0; score=0; speed=420; spawnIn=5; obstacles=[]; dust=[]; powerDrops=[]; bullets=[]; shieldCharges=0; gunTime=0; giantTime=0; reviveInvulnerable=0; shieldSpawn=12; gunSpawn=20; giantSpawn=30; fireTimer=0; monsterStepTimer=0; croc.y=ground; croc.vy=0; croc.onGround=true; message.style.display='none'; last=performance.now(); startRunSound(); requestAnimationFrame(loop); }
+
+  let audioCtx=null;
+  function playFartSound(){
+    try{
+      const AudioContext=window.AudioContext||window.webkitAudioContext;
+      if(!AudioContext) return;
+      audioCtx=audioCtx||new AudioContext();
+      if(audioCtx.state==='suspended') audioCtx.resume();
+      const now=audioCtx.currentTime;
+      const osc=audioCtx.createOscillator();
+      const gain=audioCtx.createGain();
+      const filter=audioCtx.createBiquadFilter();
+      osc.type='sawtooth';
+      osc.frequency.setValueAtTime(115,now);
+      osc.frequency.exponentialRampToValueAtTime(48,now+0.24);
+      filter.type='lowpass';
+      filter.frequency.setValueAtTime(420,now);
+      filter.frequency.exponentialRampToValueAtTime(150,now+0.28);
+      gain.gain.setValueAtTime(0.0001,now);
+      gain.gain.exponentialRampToValueAtTime(0.22,now+0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0001,now+0.30);
+      osc.connect(filter);filter.connect(gain);gain.connect(audioCtx.destination);
+      osc.start(now);osc.stop(now+0.31);
+    }catch(e){}
+  }
+
+
+  // Short synthesized cartoon sounds: no external audio files required.
+  let runSoundTimer=null;
+  function playTone(freqStart, freqEnd, duration, volume, type='sine'){
+    try{
+      const AC=window.AudioContext||window.webkitAudioContext;
+      if(!AC) return;
+      audioCtx=audioCtx||new AC();
+      if(audioCtx.state==='suspended') audioCtx.resume();
+      const now=audioCtx.currentTime;
+      const osc=audioCtx.createOscillator(), gain=audioCtx.createGain();
+      osc.type=type;
+      osc.frequency.setValueAtTime(Math.max(1,freqStart),now);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(1,freqEnd),now+duration);
+      gain.gain.setValueAtTime(0.0001,now);
+      gain.gain.exponentialRampToValueAtTime(volume,now+0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001,now+duration);
+      osc.connect(gain);gain.connect(audioCtx.destination);
+      osc.start(now);osc.stop(now+duration+0.02);
+    }catch(e){}
+  }
+  function playFootstep(){
+    // Two tiny alternating cartoon thuds make a light running rhythm.
+    playTone(105,62,.075,.075,'triangle');
+  }
+  function startRunSound(){
+    stopRunSound();
+    let step=0;
+    runSoundTimer=setInterval(()=>{
+      if(state==='playing' && croc.onGround){
+        playTone(step++%2?115:92,step%2?68:55,.065,.055,'triangle');
+      }
+    },190);
+  }
+  function stopRunSound(){
+    if(runSoundTimer!==null){clearInterval(runSoundTimer);runSoundTimer=null;}
+  }
+  function playDeathSound(){
+    // A silly descending "boioioing... splat!" game-over sting.
+    playTone(520,95,.62,.19,'sawtooth');
+    setTimeout(()=>playTone(180,42,.22,.16,'square'),260);
+    setTimeout(()=>playTone(760,210,.16,.12,'triangle'),510);
+  }
+
+  // Power-up sound effects, synthesized locally (no external files needed).
+  function playShieldPickup(){
+    playTone(520,880,.16,.13,'sine');
+    setTimeout(()=>playTone(760,1120,.18,.11,'triangle'),100);
+  }
+  function playShieldBlock(){
+    playTone(260,720,.12,.17,'square');
+    setTimeout(()=>playTone(620,180,.2,.12,'triangle'),90);
+  }
+  function playGunPickup(){
+    playTone(240,620,.13,.14,'square');
+    setTimeout(()=>playTone(620,920,.12,.12,'sawtooth'),110);
+  }
+  function playGunShot(){
+    playTone(190,65,.085,.095,'square');
+  }
+  function playMonsterRoar(){
+    playTone(95,38,.62,.24,'sawtooth');
+    setTimeout(()=>playTone(72,32,.48,.20,'sawtooth'),180);
+    setTimeout(()=>playTone(420,110,.22,.10,'triangle'),420);
+  }
+  function playMonsterStomp(){
+    playTone(78,38,.13,.12,'triangle');
+  }
+
+  function jump(){
+    if(state==='ready'){start();return;}
+    if(state==='over'){start();return;}
+    if(croc.onGround){
+      croc.vy=-790;croc.onGround=false;
+      playFartSound();
+      fartPuffs.push({x:croc.x-48,y:croc.y-27,life:0,ttl:.65});
+    }
+  }
+  startBtn.addEventListener('click',start);
+  retryBtn.addEventListener('click',start);
+  async function requestRewardedAd(){
+    if(adBusy || reviveUsed || state!=='over') return;
+    adBusy=true; adBtn.disabled=true; adStatus.style.display='block'; adStatus.textContent='Loading rewarded ad…';
+    try{
+      let result=null;
+      // Website integration: define window.showCrocoRewardedAd() in the approved ad-provider wrapper.
+      if(typeof window.showCrocoRewardedAd==='function') result=await window.showCrocoRewardedAd();
+      // Android integration: expose a native bridge method from the packaged app.
+      else if(window.CrocoAds && typeof window.CrocoAds.showRewardedAd==='function') result=await window.CrocoAds.showRewardedAd();
+      else { adStatus.textContent='Rewarded ads are not connected yet. Your game and score are safe—please try again later.'; return; }
+      const earned=result===true || (result && (result.rewarded===true || result.earned===true));
+      if(!earned){adStatus.textContent='Ad not completed. No revive reward was given.';return;}
+      reviveUsed=true; state='playing'; adBtn.style.display='none'; retryBtn.style.display='none'; submitBtn.style.display='none'; adStatus.style.display='none';
+      obstacles=obstacles.filter(o=>o.x>croc.x+180); bullets=[]; powerDrops=[]; shieldCharges=0; gunTime=0; giantTime=0;
+      croc.y=ground; croc.vy=0; croc.onGround=true;
+      // Three seconds of post-ad immunity, separate from the regular Godzilla power-up.
+      reviveInvulnerable=3; message.style.display='none'; last=performance.now(); startRunSound(); requestAnimationFrame(loop);
+    }catch(err){adStatus.textContent='Ad could not be shown. Please try again later.';}
+    finally{adBusy=false;adBtn.disabled=false;}
+  }
+  adBtn.addEventListener('click',requestRewardedAd);
+  jumpBtn.addEventListener('pointerdown',e=>{e.preventDefault();jump();});
+  canvas.addEventListener('pointerdown',()=>{if(state!=='playing') return; jump();});
+  window.addEventListener('keydown',e=>{if(['Space','ArrowUp','KeyW'].includes(e.code)){e.preventDefault(); if(!e.repeat) jump();} if(e.code==='Enter'&&state!=='playing') start();});
+  function rect(x,y,w,h,fill='#111'){ctx.fillStyle=fill;ctx.fillRect(x,y,w,h);}
+  function drawCloud(x,y,s=1){ctx.strokeStyle='#d7d7d7';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(x,y+25*s);ctx.quadraticCurveTo(x+8*s,y+5*s,x+28*s,y+13*s);ctx.quadraticCurveTo(x+40*s,y-12*s,x+58*s,y+10*s);ctx.quadraticCurveTo(x+85*s,y+5*s,x+91*s,y+25*s);ctx.stroke();}
+  function isLocalPlayerChampion(){
+    const myName=(localStorage.getItem('crocoPlayerName')||'').trim();
+    return !!(myName && globalChampionName && myName.toLowerCase()===globalChampionName.toLowerCase());
+  }
+  function drawChampionCrown(){
+    // Gold crown floats just above the crocodile's head; only the current #1 player sees it.
+    ctx.save();
+    ctx.translate(10,-205);
+    ctx.rotate(-.035);
+    ctx.lineJoin='round';
+    ctx.lineWidth=3;
+    ctx.strokeStyle='#111';
+    ctx.fillStyle='#f2c230';
+    ctx.beginPath();
+    ctx.moveTo(-29,8);
+    ctx.lineTo(-34,-13);
+    ctx.lineTo(-17,-3);
+    ctx.lineTo(-8,-23);
+    ctx.lineTo(2,-4);
+    ctx.lineTo(19,-18);
+    ctx.lineTo(25,8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle='#fff';
+    ctx.beginPath();
+    ctx.arc(-8,-5,3,0,Math.PI*2);
+    ctx.arc(11,-5,3,0,Math.PI*2);
+    ctx.fill();
+    ctx.fillStyle='#d49b12';
+    ctx.fillRect(-29,8,54,7);
+    ctx.strokeRect(-29,8,54,7);
+    ctx.restore();
+  }
+  function drawCroc(){
+    const x=croc.x,y=croc.y, run=Math.sin(croc.leg)*16, bounce=Math.abs(Math.sin(croc.leg*2))*2;
+    ctx.save(); ctx.translate(x,y-bounce);
+    if(giantTime>0){ const pulse=1+Math.sin(elapsed*24)*.025; ctx.scale(1.75*pulse,1.75*pulse); }
+    ctx.lineJoin='round'; ctx.lineCap='round';
+    const ink='#111', paper='#fff';
+    // Tail: fuller silhouette with a curved tip and neat dorsal spikes.
+    ctx.fillStyle=paper; ctx.strokeStyle=ink; ctx.lineWidth=5;
+    ctx.beginPath(); ctx.moveTo(-35,-55); ctx.bezierCurveTo(-72,-45,-91,-66,-119,-102);
+    ctx.bezierCurveTo(-111,-70,-96,-37,-65,-24); ctx.quadraticCurveTo(-47,-18,-31,-35); ctx.closePath(); ctx.fill(); ctx.stroke();
+    for(let k=0;k<6;k++){const sx=-112+k*13, sy=-91+k*8;ctx.beginPath();ctx.moveTo(sx,sy+10);ctx.quadraticCurveTo(sx+3,sy-3,sx+12,sy+9);ctx.closePath();ctx.fill();ctx.stroke();}
+    // Back leg behind the body.
+    const legA=run,legB=-run;
+    ctx.lineWidth=17;ctx.beginPath();ctx.moveTo(22,-25);ctx.quadraticCurveTo(39+legB*.4,-9,47+legB,-2);ctx.stroke();
+    ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(41+legB,-2);ctx.lineTo(59+legB,-2);ctx.moveTo(51+legB,-2);ctx.lineTo(55+legB,-8);ctx.stroke();
+    // Plump body and a clean, clipped striped belly.
+    ctx.fillStyle=paper;ctx.strokeStyle=ink;ctx.lineWidth=5;
+    ctx.beginPath();ctx.moveTo(-48,-52);ctx.bezierCurveTo(-62,-92,-38,-124,5,-125);
+    ctx.bezierCurveTo(48,-126,67,-95,62,-54);ctx.bezierCurveTo(60,-20,39,-8,4,-8);
+    ctx.bezierCurveTo(-34,-8,-54,-22,-48,-52);ctx.closePath();ctx.fill();ctx.stroke();
+    ctx.save();ctx.beginPath();ctx.moveTo(-48,-52);ctx.bezierCurveTo(-62,-92,-38,-124,5,-125);ctx.bezierCurveTo(48,-126,67,-95,62,-54);ctx.bezierCurveTo(60,-20,39,-8,4,-8);ctx.bezierCurveTo(-34,-8,-54,-22,-48,-52);ctx.clip();
+    ctx.lineWidth=4;for(let j=0;j<5;j++){let yy=-101+j*20;ctx.beginPath();ctx.moveTo(-48,yy);ctx.quadraticCurveTo(5,yy+12,65,yy-2);ctx.stroke();}ctx.restore();
+    // Near leg with animated stride and three little toes.
+    ctx.lineWidth=18;ctx.beginPath();ctx.moveTo(-25,-25);ctx.quadraticCurveTo(-39+legA*.35,-8,-42+legA,-2);ctx.stroke();
+    ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(-49+legA,-2);ctx.lineTo(-29+legA,-2);ctx.moveTo(-44+legA,-2);ctx.lineTo(-48+legA,-8);ctx.moveTo(-37+legA,-2);ctx.lineTo(-40+legA,-8);ctx.stroke();
+    // Arms sit in front of the chest, with rounded fingers.
+    const arm=Math.sin(croc.leg)*4;ctx.lineWidth=13;
+    ctx.beginPath();ctx.moveTo(-35,-87);ctx.quadraticCurveTo(-62,-78,-58,-55+arm);ctx.stroke();
+    ctx.beginPath();ctx.arc(-58,-51+arm,8,0,Math.PI*2);ctx.fill();ctx.stroke();
+    ctx.beginPath();ctx.moveTo(39,-88);ctx.quadraticCurveTo(68,-82,69,-59-arm);ctx.stroke();
+    ctx.beginPath();ctx.arc(69,-55-arm,8,0,Math.PI*2);ctx.fill();ctx.stroke();
+    // Small crocodile-style crown spikes, matching the spikes along the tail.
+    // Draw them before the head so their bases tuck neatly behind the skull outline.
+    ctx.fillStyle=paper;ctx.strokeStyle=ink;ctx.lineWidth=4;
+    const headSpikes=[
+      [[-47,-145],[-48,-163],[-31,-153]],
+      [[-35,-160],[-31,-180],[-18,-168]],
+      [[-19,-171],[-10,-190],[1,-176]],
+      [[0,-179],[12,-196],[22,-179]],
+      [[20,-176],[34,-190],[39,-170]]
+    ];
+    headSpikes.forEach(points=>{ctx.beginPath();ctx.moveTo(points[0][0],points[0][1]);ctx.lineTo(points[1][0],points[1][1]);ctx.lineTo(points[2][0],points[2][1]);ctx.closePath();ctx.fill();ctx.stroke();});
+    // Oversized friendly head, cheek and rounded snout.
+    ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(-48,-94);ctx.bezierCurveTo(-62,-132,-49,-169,-16,-177);
+    ctx.bezierCurveTo(15,-187,48,-166,52,-135);ctx.quadraticCurveTo(56,-117,40,-103);
+    ctx.quadraticCurveTo(4,-85,-31,-93);ctx.closePath();ctx.fill();ctx.stroke();
+    ctx.beginPath();ctx.moveTo(16,-139);ctx.bezierCurveTo(48,-153,91,-151,112,-136);
+    ctx.bezierCurveTo(129,-124,119,-102,99,-99);ctx.bezierCurveTo(68,-91,34,-99,13,-115);ctx.closePath();ctx.fill();ctx.stroke();
+    // Open cheerful smile, dark mouth and tiny pointed teeth.
+    ctx.beginPath();ctx.moveTo(22,-116);ctx.quadraticCurveTo(66,-91,108,-119);ctx.quadraticCurveTo(99,-93,69,-91);ctx.quadraticCurveTo(37,-94,22,-116);ctx.closePath();ctx.fill();ctx.stroke();
+    ctx.fillStyle=paper;ctx.lineWidth=2.5;for(let t=0;t<3;t++){let tx=60+t*13;ctx.beginPath();ctx.moveTo(tx,-108);ctx.lineTo(tx+5,-99);ctx.lineTo(tx+9,-109);ctx.closePath();ctx.fill();ctx.stroke();}
+    // Two expressive eyes with pupils and highlights.
+    ctx.fillStyle=paper;ctx.lineWidth=4;ctx.beginPath();ctx.ellipse(-2,-146,13,18,-.15,0,Math.PI*2);ctx.fill();ctx.stroke();
+    ctx.beginPath();ctx.ellipse(31,-148,12,17,-.12,0,Math.PI*2);ctx.fill();ctx.stroke();
+    ctx.fillStyle=ink;ctx.beginPath();ctx.ellipse(1,-145,6,9,-.1,0,Math.PI*2);ctx.ellipse(34,-147,5.5,8,-.1,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle=paper;ctx.beginPath();ctx.arc(-1,-149,2.5,0,Math.PI*2);ctx.arc(33,-151,2.3,0,Math.PI*2);ctx.fill();
+    ctx.strokeStyle=ink;ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(-14,-166);ctx.quadraticCurveTo(-2,-176,12,-166);ctx.moveTo(20,-168);ctx.quadraticCurveTo(34,-178,45,-165);ctx.stroke();
+    // Nostril pair and cheek dimple finish the friendly expression.
+    ctx.fillStyle=ink;ctx.beginPath();ctx.ellipse(96,-134,3,4,-.2,0,Math.PI*2);ctx.ellipse(106,-132,2.5,3.5,-.2,0,Math.PI*2);ctx.fill();
+    ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(-26,-116);ctx.quadraticCurveTo(-34,-111,-35,-104);ctx.stroke();
+    if(isLocalPlayerChampion()) drawChampionCrown();
+    ctx.restore();
+  }
+
+function drawFartPuffs(){
+    for(const p of fartPuffs){
+      const t=p.life/p.ttl, rise=t*24, fade=1-t;
+      ctx.save();
+      ctx.globalAlpha=fade;
+      ctx.strokeStyle='#111'; ctx.fillStyle='#fff'; ctx.lineWidth=3;
+      // Three comic-book puffs behind the crocodile.
+      [[0,0,9],[15,-10,12],[29,-3,8]].forEach(([dx,dy,r])=>{
+        ctx.beginPath();
+        ctx.arc(p.x+dx-rise,p.y+dy-rise,r*(1+t*.35),0,Math.PI*2);
+        ctx.fill(); ctx.stroke();
+      });
+      ctx.font='bold 15px Arial';
+      ctx.fillStyle='#111';
+      ctx.fillText('PFFT!',p.x-5-rise,p.y-29-rise);
+      ctx.restore();
+    }
+  }
+  function drawObstacle(o){
+    ctx.fillStyle='#111';
+    if(o.type===0){ // cactus-like obstacle
+      rect(o.x+17,ground-78,18,78);rect(o.x,ground-60,18,13);rect(o.x,ground-60,12,34);rect(o.x+35,ground-48,15,12);rect(o.x+38,ground-70,12,25);
+    } else { // chunky rock / stump
+      ctx.beginPath();ctx.moveTo(o.x,ground);ctx.lineTo(o.x+5,ground-35);ctx.lineTo(o.x+24,ground-49);ctx.lineTo(o.x+47,ground-42);ctx.lineTo(o.x+58,ground);ctx.closePath();ctx.fill();
+    }
+  }
+  function drawPowerDrop(p){
+    ctx.save();ctx.textAlign='center';ctx.font='bold 32px Arial';ctx.fillStyle='#111';
+    ctx.fillText(p.type==='shield'?'🛡️':p.type==='gun'?'🔫':'⭐',p.x,p.y);
+    ctx.font='bold 13px Arial';ctx.fillText(p.type==='shield'?'SHIELD':p.type==='gun'?'GUN':'GODZILLA',p.x,p.y+19);
+    ctx.restore();
+  }
+  function drawBullet(b){
+    ctx.save();ctx.fillStyle='#111';ctx.beginPath();ctx.roundRect(b.x,b.y,24,7,3);ctx.fill();
+    ctx.fillStyle='#777';ctx.fillRect(b.x+18,b.y+2,5,3);ctx.restore();
+  }
+  function draw(){
+    ctx.clearRect(0,0,W,H); ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);
+    drawCloud(125+(world*.12%280),280,.9);drawCloud(700+(world*.08%340),340,.75);drawCloud(1080+(world*.1%300),265,.8);
+    // ground
+    rect(0,ground,W,3,'#111');
+    for(let i=0;i<70;i++){let xx=((i*83-world*1.1)%W+W)%W;rect(xx,ground+11+(i%3)*5,5+(i%4)*3,2,'#999');}
+    obstacles.forEach(drawObstacle);powerDrops.forEach(drawPowerDrop);bullets.forEach(drawBullet);drawFartPuffs();drawCroc();
+    if(shieldCharges>0||gunTime>0||giantTime>0){ctx.fillStyle='#111';ctx.font='bold 17px Arial';ctx.textAlign='left';
+      if(shieldCharges>0)ctx.fillText('SHIELD READY',20,185);
+      if(gunTime>0)ctx.fillText('GUN: '+gunTime.toFixed(1)+'s',20,210);
+      if(giantTime>0)ctx.fillText('GODZILLA MODE: '+giantTime.toFixed(1)+'s',20,235);
+    }
+    // score panel subtle divider
+    ctx.strokeStyle='#eee';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(20,150);ctx.lineTo(260,150);ctx.stroke();
+  }
+  function endGame(){stopRunSound();playDeathSound();state='over';const final=Math.floor(score);lastRunScore=final;submitBtn.style.display='inline-block';adBtn.style.display=reviveUsed?'none':'inline-block';retryBtn.style.display='inline-block';adStatus.style.display='none';adBtn.disabled=false;if(final>best){best=final;localStorage.setItem('crocoBest',best);}if(final>topScore){topScore=final;localStorage.setItem('crocoTop',topScore);}bestEl.textContent='YOUR MAX SCORE: '+fmt(best);topEl.textContent='TOP SCORE: '+fmt(topScore);message.style.display='flex';message.querySelector('h1').textContent='GAME OVER!';message.querySelectorAll('p')[0].textContent='YOUR SCORE: '+fmt(final);message.querySelectorAll('p')[1].textContent='Try again and beat your record!';startBtn.textContent='PLAY AGAIN';}
+  function loop(now){
+    if(state!=='playing')return;
+    const dt=Math.min((now-last)/1000,.035);last=now;elapsed+=dt;world+=speed*dt;
+    score+=dt*10; speed=420+Math.floor(elapsed/8)*48;
+    shieldSpawn-=dt;gunSpawn-=dt;giantSpawn-=dt;
+    if(shieldSpawn<=0){powerDrops.push({x:W+30,y:ground-85,type:'shield'});shieldSpawn=12;}
+    if(gunSpawn<=0){powerDrops.push({x:W+30,y:ground-85,type:'gun'});gunSpawn=20;}
+    if(giantSpawn<=0){powerDrops.push({x:W+30,y:ground-85,type:'giant'});giantSpawn=30;}
+    if(reviveInvulnerable>0)reviveInvulnerable=Math.max(0,reviveInvulnerable-dt);
+    if(giantTime>0){giantTime=Math.max(0,giantTime-dt);monsterStepTimer-=dt;if(monsterStepTimer<=0){playMonsterStomp();monsterStepTimer=.36;}}
+    if(gunTime>0){gunTime=Math.max(0,gunTime-dt);fireTimer-=dt;
+      if(fireTimer<=0){bullets.push({x:croc.x+75,y:croc.y-65});playGunShot();fireTimer=.22;}}
+    powerDrops.forEach(p=>p.x-=speed*dt);
+    powerDrops=powerDrops.filter(p=>p.x>-60);
+    bullets.forEach(b=>b.x+=1050*dt);bullets=bullets.filter(b=>b.x<W+30);
+    // Collect a power-up by running into it.
+    for(let i=powerDrops.length-1;i>=0;i--){const p=powerDrops[i];
+      if(Math.abs((croc.x+35)-p.x)<58 && Math.abs((croc.y-55)-p.y)<75){
+        if(p.type==='shield'){shieldCharges=1;playShieldPickup();}
+        else if(p.type==='gun'){gunTime=4;fireTimer=0;playGunPickup();}
+        else {giantTime=3;monsterStepTimer=0;playMonsterRoar();}
+        powerDrops.splice(i,1);
+      }
+    }
+    // Gun bullets destroy obstacles on contact.
+    for(let i=bullets.length-1;i>=0;i--){const b=bullets[i];let hit=-1;
+      for(let j=0;j<obstacles.length;j++){const o=obstacles[j];const ow=o.type===0?42:48,oh=o.type===0?72:46;
+        if(b.x<o.x+ow&&b.x+24>o.x&&b.y<ground&&b.y+7>ground-oh){hit=j;break;}
+      }
+      if(hit>=0){obstacles.splice(hit,1);bullets.splice(i,1);}
+    }
+    if(elapsed>=5){spawnIn-=dt;if(spawnIn<=0){obstacles.push({x:W+40,type:Math.random()<.68?0:1});spawnIn=Math.max(.72,1.35-Math.min(elapsed/110,.48)+Math.random()*.42);}}
+    croc.leg+=dt*14;
+    croc.vy+=1900*dt;croc.y+=croc.vy*dt;
+    if(croc.y>=ground){croc.y=ground;croc.vy=0;croc.onGround=true;}
+    obstacles.forEach(o=>o.x-=speed*dt);obstacles=obstacles.filter(o=>o.x>-100);
+    fartPuffs.forEach(p=>p.life+=dt);fartPuffs=fartPuffs.filter(p=>p.life<p.ttl);
+    // forgiving collision box around the crocodile's body/feet
+    for(const o of obstacles){if(giantTime>0||reviveInvulnerable>0)continue;const ox=o.x+8,ow=o.type===0?42:48,oh=o.type===0?72:46;
+      const px=croc.x-35,pw=75,py=croc.y-croc.h+18,ph=croc.h-18;
+      if(px<ox+ow&&px+pw>ox&&py+ph>ground-oh+5){
+        if(shieldCharges>0){shieldCharges=0;playShieldBlock();obstacles=obstacles.filter(item=>item!==o);}
+        else {endGame();break;}
+      }
+    }
+    scoreEl.textContent='SCORE: '+fmt(score);draw();if(state==='playing')requestAnimationFrame(loop);
+  }
+  draw();
+})();
+</script>
+</body>
+</html>
